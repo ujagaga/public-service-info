@@ -104,6 +104,8 @@ def init_database(connection):
         )
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS outbox_pending ON notification_outbox (check_date, status)")
+    # Single row: when announcement links were last found on the water site.
+    cursor.execute("CREATE TABLE IF NOT EXISTS water_links_seen (id INTEGER PRIMARY KEY CHECK (id = 1), seen_at INTEGER NOT NULL)")
     connection.commit()
 
     cursor.close()
@@ -120,6 +122,17 @@ def record_check(connection, date: str):
         (date, int(time.time())),
     )
     connection.commit()
+
+
+def water_links_age(connection, now: int, found: bool) -> int:
+    """Seconds since water announcement links were last found. Records now when found
+    (or when nothing is recorded yet, so counting starts) and returns 0."""
+    with connection:
+        row = connection.execute("SELECT seen_at FROM water_links_seen WHERE id = 1").fetchone()
+        if found or not row:
+            connection.execute("INSERT OR REPLACE INTO water_links_seen (id, seen_at) VALUES (1, ?)", (now,))
+            return 0
+    return now - row['seen_at']
 
 
 def get_check_batch(connection, date: str) -> list[str]:
