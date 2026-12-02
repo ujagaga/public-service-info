@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest.mock import Mock, patch
@@ -379,6 +380,38 @@ class RegressionTests(unittest.TestCase):
                 self.assertEqual(fetch.call_args.args[0], 'https://www.vikns.rs/category/najava-radova-sr/')
         self.assertEqual(checker.extract_links("<a href='/najava-radova-sr/test/'>OK</a><a href='https://evil.example/najava-radova-sr/test/'>Bad</a>"),
                          {'https://www.vikns.rs/najava-radova-sr/test/': 'OK'})
+
+    def test_water_anti_bot_page_is_error_but_empty_listing_is_not(self):
+        challenge = '<html><head><title>One moment, please...</title></head><body></body></html>'
+        with patch.object(helper, 'fetch_html', side_effect=[challenge, challenge]):
+            with self.assertRaisesRegex(ValueError, 'blokira automatske zahteve'):
+                checker.find_water_page(self.tomorrow)
+        with patch.object(helper, 'fetch_html', side_effect=['<rss><channel></channel></rss>', '<html></html>']), \
+             patch.object(checker, 'ask') as ask:
+            with self.assertRaises(checker.NoWaterLinks):
+                checker.find_water_page(self.tomorrow)
+        ask.assert_not_called()
+
+    def test_water_site_without_links_alerts_only_after_three_days(self):
+        self.setup_run()
+        self.enterContext(patch.object(checker, 'find_water_page', side_effect=checker.NoWaterLinks()))
+        self.enterContext(patch.object(checker, 'check_addresses', return_value={'Test 12': {'outage': False, 'details': ''}}))
+
+        def run_days_later(days):
+            conn = self.db()
+            conn.execute("UPDATE last_check SET started_at = started_at - 3600")
+            conn.execute("UPDATE water_links_seen SET seen_at = ?", (int(time.time()) - days * 86400,))
+            conn.commit()
+            return checker.run_checks()
+
+        self.assertEqual(checker.run_checks()['errors'], [])
+        self.assertEqual(run_days_later(2)['errors'], [])
+        errors = run_days_later(3)['errors']
+        self.assertEqual(len(errors), 1)
+        self.assertIn('nema nijedne objave vec 3 dana', errors[0])
+        with patch.object(checker, 'find_water_page', return_value=None):
+            self.assertEqual(run_days_later(3)['errors'], [])
+        self.assertEqual(run_days_later(0)['errors'], [])
 
     def test_power_date_must_match_heading(self):
         html = f'<h1>Планирана искључења за датум: <b>{self.tomorrow:%d.%m.%Y}.</b></h1>'

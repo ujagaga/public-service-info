@@ -68,6 +68,8 @@ def init_database(connection):
 
     # Single row: when the last outage check started. Limits checks to one per hour.
     cursor.execute("CREATE TABLE IF NOT EXISTS last_check (id INTEGER PRIMARY KEY CHECK (id = 1), started_at INTEGER NOT NULL)")
+    # Single row: when announcement links were last found on the water site.
+    cursor.execute("CREATE TABLE IF NOT EXISTS water_links_seen (id INTEGER PRIMARY KEY CHECK (id = 1), seen_at INTEGER NOT NULL)")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS deliveries (
@@ -139,6 +141,17 @@ def claim_check(connection, now: int, interval: int = 3600) -> bool:
             return False
         connection.execute("INSERT OR REPLACE INTO last_check (id, started_at) VALUES (1, ?)", (now,))
     return True
+
+
+def water_links_age(connection, now: int, found: bool) -> int:
+    """Seconds since water announcement links were last found. Records now when found
+    (or when nothing is recorded yet, so counting starts) and returns 0."""
+    with connection:
+        row = connection.execute("SELECT seen_at FROM water_links_seen WHERE id = 1").fetchone()
+        if found or not row:
+            connection.execute("INSERT OR REPLACE INTO water_links_seen (id, seen_at) VALUES (1, ?)", (now,))
+            return 0
+    return now - row['seen_at']
 
 
 def release_check(connection):

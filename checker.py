@@ -154,16 +154,23 @@ def water_links() -> dict[str, str]:
     except Exception:
         logger.exception("Water RSS feed failed, falling back to HTML listing: %r", feed[:2000])
     html = helper.fetch_html(appsettings.WATER_CHECK_URL)
+    # LiteSpeed anti-bot page: needs a browser to run its JavaScript, so we cannot read the site.
+    if 'One moment, please' in html:
+        raise ValueError("Sajt vodovoda privremeno blokira automatske zahteve (anti-bot stranica)")
     links = extract_links(html)
     if not links:
         logger.warning("Water HTML listing has no announcement links: %r", html[:2000])
     return links
 
 
+class NoWaterLinks(Exception):
+    """The water site loaded but lists no announcements. Not an error unless it lasts."""
+
+
 def find_water_page(date: datetime.date) -> str | None:
     links = water_links()
     if not links:
-        raise ValueError("Nijedan link objave nije pronadjen na stranici vodovoda")
+        raise NoWaterLinks()
     listing = "\n".join(f"{url} | {label}" for url, label in links.items())
     url = ask(
         f"Ispod je lista linkova sa sajta vodovoda, format 'url | tekst'. "
@@ -360,6 +367,14 @@ def _run_checks(today: datetime.date, unsubscribe_url: str | None = None) -> dic
                 report['checked'] = max(report['checked'], checked)
                 logger.info("Service check successful: service=%s target_date=%s addresses=%d%s",
                             service, tomorrow, len(matches), "" if announced else " (no announcement)")
+                if service == 'voda':
+                    database.water_links_age(connection, int(time.time()), found=True)
+            except NoWaterLinks:
+                days = database.water_links_age(connection, int(time.time()), found=False) // 86400
+                logger.warning("Water site lists no announcements (last seen %d days ago)", days)
+                if days >= 3:
+                    report['errors'].append(f"Provera ({service}) nije uspela: na sajtu vodovoda nema "
+                                            f"nijedne objave vec {days} dana, mozda je sajt promenjen")
             except Exception as error:
                 logger.exception("Service check failed: service=%s target_date=%s", service, tomorrow)
                 report['errors'].append(f"Provera ({service}) nije uspela: {error}")
