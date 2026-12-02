@@ -363,6 +363,9 @@ def _run_checks(today: datetime.date, unsubscribe_url: str | None = None) -> dic
             except Exception as error:
                 logger.exception("Service check failed: service=%s target_date=%s", service, tomorrow)
                 report['errors'].append(f"Provera ({service}) nije uspela: {error}")
+        if report['errors']:
+            # A failed service check should not block retries for the rest of the hour.
+            database.release_check(connection)
 
         pending = database.get_pending_notifications(connection, check_date)
         by_recipient = {}

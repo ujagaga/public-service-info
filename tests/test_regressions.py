@@ -443,10 +443,7 @@ class RegressionTests(unittest.TestCase):
         self.assertTrue(first['errors'])
         self.assertEqual(self.mail.call_count, 1)
         self.assertIn('Struja', self.mail.call_args.kwargs['body'])
-        with patch.object(checker, 'check_addresses') as match:
-            self.assertTrue(checker.run_checks()['skipped'])
-            match.assert_not_called()
-        self.next_hour()
+        # The failed water check released the hourly slot, so the retry runs right away.
         with patch.object(checker, 'check_addresses', return_value={'Test 12': {'outage': True, 'details': '9–11'}}) as match:
             second = checker.run_checks()
             self.assertEqual([c.args[2] for c in match.call_args_list], ['struja', 'voda'])
@@ -752,6 +749,19 @@ with patch.object(t.helper, 'fetch_html', side_effect=AssertionError('Must not f
             self.assertFalse(checker.run_checks()['skipped'])
         water.assert_called_once()
         self.mail.assert_not_called()
+
+    def test_failed_service_check_does_not_block_retry_within_hour(self):
+        self.setup_run()
+        with patch.object(checker, 'find_water_page', side_effect=RuntimeError('402 Payment Required')), \
+             patch.object(checker, 'check_addresses', return_value={'Test 12': {'outage': False, 'details': ''}}):
+            failed = checker.run_checks()
+        self.assertFalse(failed['skipped'])
+        self.assertEqual(len(failed['errors']), 1)
+        with patch.object(checker, 'find_water_page', return_value=None), \
+             patch.object(checker, 'check_addresses', return_value={'Test 12': {'outage': False, 'details': ''}}):
+            retry = checker.run_checks()
+        self.assertFalse(retry['skipped'])
+        self.assertEqual(retry['errors'], [])
 
     def test_pending_email_is_cancelled_if_user_changes_address(self):
         self.setup_run()

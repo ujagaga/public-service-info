@@ -141,6 +141,12 @@ def claim_check(connection, now: int, interval: int = 3600) -> bool:
     return True
 
 
+def release_check(connection):
+    """Forget the last check start so the next trigger may check again right away."""
+    with connection:
+        connection.execute("DELETE FROM last_check")
+
+
 def save_outages(connection, date: str, outage_date: str, service: str, matches: dict) -> int:
     """Queue notifications for current recipients of affected addresses, before SMTP.
     Already queued or delivered outages are ignored, so repeated checks never resend."""
